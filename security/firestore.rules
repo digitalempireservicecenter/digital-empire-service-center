@@ -1,0 +1,290 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInVerified() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function owner(uid) {
+      return signedInVerified() && request.auth.uid == uid;
+    }
+
+    function validSyncMetadata() {
+      return request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.revision is int
+        && request.resource.data.revision > 0
+        && request.resource.data.operationId is string
+        && request.resource.data.operationId.size() >= 8
+        && request.resource.data.operationId.size() <= 160
+        && request.resource.data.deviceId is string
+        && request.resource.data.deviceId.size() > 0
+        && request.resource.data.deviceId.size() <= 160;
+    }
+
+    function validOptionalString(field, maxLength) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is string
+          && request.resource.data[field].size() <= maxLength);
+    }
+
+    function validOptionalNumber(field) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] == null
+        || request.resource.data[field] is number;
+    }
+
+
+    function businessKeysOk() {
+      return request.resource.data.keys().hasOnly(['biz','receiptSeq','customerSeq','serviceSeq','updatedAt'])
+        && request.resource.data.updatedAt is timestamp;
+    }
+
+    function customerKeysOk(customerId) {
+      return request.resource.data.keys().hasOnly([
+        'id','name','guardian','mobile','mobile2','address','village','post','tehsil',
+        'district','state','pin','gender','regdate','notes','createdAt','updatedAt','updatedBy','revision','operationId','lastOperationId','deviceId'
+      ])
+      && request.resource.data.id == customerId
+      && request.resource.data.name is string
+      && request.resource.data.name.size() > 0
+      && request.resource.data.name.size() <= 200
+      && validOptionalString('guardian',200)
+      && validOptionalString('mobile',32)
+      && validOptionalString('mobile2',32)
+      && validOptionalString('address',500)
+      && validOptionalString('village',200)
+      && validOptionalString('post',200)
+      && validOptionalString('tehsil',200)
+      && validOptionalString('district',200)
+      && validOptionalString('state',100)
+      && validOptionalString('pin',20)
+      && validOptionalString('gender',40)
+      && validOptionalString('regdate',40)
+      && validOptionalString('notes',5000)
+      && validSyncMetadata();
+    }
+
+    function serviceKeysOk(serviceId) {
+      return request.resource.data.keys().hasOnly([
+        'id','customerId','items','category','name','appno','taxable','gst','discountVal',
+        'discountType','discount','amount','includeGst','date','expected','followupDate','followupNote','paymode','paystatus',
+        'workstatus','operator','notes','createdAt','receiptCreatedAt','updatedAt','updatedBy','revision','operationId','lastOperationId','deviceId','paidAmount','dueAmount','receiptNo','qrCompletedAt','qrExpiresAt'
+      ])
+      && request.resource.data.id == serviceId
+      && request.resource.data.customerId is string
+      && request.resource.data.customerId.size() > 0
+      && request.resource.data.customerId.size() <= 100
+      && (!request.resource.data.keys().hasAny(['items']) || (request.resource.data.items is list && request.resource.data.items.size() <= 100))
+      && validOptionalString('category',120)
+      && validOptionalString('name',500)
+      && validOptionalString('appno',200)
+      && validOptionalString('date',40)
+      && validOptionalString('expected',40)
+      && validOptionalString('followupDate',40)
+      && validOptionalString('followupNote',2000)
+      && validOptionalString('paymode',80)
+      && validOptionalString('paystatus',40)
+      && validOptionalString('workstatus',40)
+      && validOptionalString('operator',200)
+      && validOptionalString('notes',5000)
+      && validOptionalString('discountType',20)
+      && validOptionalString('receiptNo',100)
+      && validOptionalNumber('taxable')
+      && validOptionalNumber('gst')
+      && validOptionalNumber('discountVal')
+      && validOptionalNumber('discount')
+      && validOptionalNumber('amount')
+      && validOptionalNumber('paidAmount')
+      && validOptionalNumber('dueAmount')
+      && (!request.resource.data.keys().hasAny(['includeGst']) || request.resource.data.includeGst is bool)
+      && validSyncMetadata();
+    }
+
+    function validCustomerUpdate(customerId) {
+      return customerKeysOk(customerId)
+        && request.resource.data.revision > (resource.data.revision is int ? resource.data.revision : 0)
+        && (!resource.data.keys().hasAny(['operationId']) || request.resource.data.operationId != resource.data.operationId)
+        && (!resource.data.keys().hasAny(['createdAt'])
+          || request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    function validServiceUpdate(serviceId) {
+      return serviceKeysOk(serviceId)
+        && request.resource.data.revision > (resource.data.revision is int ? resource.data.revision : 0)
+        && (!resource.data.keys().hasAny(['operationId']) || request.resource.data.operationId != resource.data.operationId)
+        && (!resource.data.keys().hasAny(['createdAt'])
+          || request.resource.data.createdAt == resource.data.createdAt)
+        && (!resource.data.keys().hasAny(['receiptNo'])
+          || request.resource.data.receiptNo == resource.data.receiptNo);
+    }
+
+
+    // Announcements are readable by every verified Firebase user.
+    match /updates/{updateId} {
+      allow read: if signedInVerified();
+    }
+
+    // Global system controls. Verified users may read these controls so the
+    match /system/{documentId} {
+      allow read: if signedInVerified();
+    }
+
+    match /auditLogs/{logId} {
+      allow update, delete: if false;
+    }
+
+    match /businesses/{uid} {
+      // Each business document is private to the authenticated, verified owner.
+      // The portal stores business settings and sequence counters on this document.
+      allow get: if owner(uid);
+      allow create, update: if owner(uid) && businessKeysOk();
+      allow delete: if false;
+
+      // Customer records are private to this business owner.
+      match /customers/{customerId} {
+        allow read: if owner(uid);
+        allow create: if owner(uid) && customerKeysOk(customerId);
+        allow update: if owner(uid) && validCustomerUpdate(customerId);
+        allow delete: if owner(uid);
+      }
+
+      // Service records are private to this business owner.
+      match /services/{serviceId} {
+        allow read: if owner(uid);
+        allow create: if owner(uid) && serviceKeysOk(serviceId);
+        allow update: if owner(uid) && validServiceUpdate(serviceId);
+        allow delete: if owner(uid);
+      }
+
+      // Deny every other document below a business unless a specific rule above
+      // grants access. Firestore grants are OR-combined; this is not a global deny.
+      match /{document=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Public receipt verification records. Read is intentionally public so a
+    // printed QR can be scanned from any phone without signing in. Only the
+    // authenticated owner may create/update that owner's verification records.
+    // These records contain no customer-sensitive fields.
+    match /publicReceiptStatus/{uid}/receipts/{token} {
+      // Printed QR codes are public verification links. No Firebase login is
+      // required to read the small, non-sensitive verification record.
+      allow read: if true;
+
+      // First creation: the verified owner creates the immutable receipt
+      // identity plus its current service/payment statuses.
+      allow create: if owner(uid)
+        && request.resource.data.keys().hasOnly([
+          'receiptNo','service','date','status','paymentStatus','qrCompletedAt','qrExpiresAt','updatedAt'
+        ])
+        && request.resource.data.receiptNo is string
+        && request.resource.data.receiptNo.size() > 0
+        && request.resource.data['service'] is string
+        && request.resource.data['service'].size() > 0
+        && request.resource.data.date is string
+        && request.resource.data.status in ['Pending','Processing','Completed']
+        && request.resource.data.paymentStatus is string
+        && request.resource.data.paymentStatus in ['Pending','Paid','Partial','Processing','Completed']
+        && (request.resource.data.status != 'Completed' || (request.resource.data.qrCompletedAt is timestamp && request.resource.data.qrExpiresAt is timestamp))
+        && request.resource.data.updatedAt is timestamp;
+
+      // After creation, only the live statuses may change. The printed
+      // receipt number, service name and original date are immutable.
+      allow update: if owner(uid)
+        && request.resource.data.keys().hasOnly([
+          'receiptNo','service','date','status','paymentStatus','qrCompletedAt','qrExpiresAt','updatedAt'
+        ])
+        && request.resource.data.receiptNo == resource.data.receiptNo
+        && request.resource.data['service'] == resource.data['service']
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.status in ['Pending','Processing','Completed']
+        && request.resource.data.paymentStatus is string
+        && request.resource.data.paymentStatus in ['Pending','Paid','Partial','Processing','Completed']
+        && (request.resource.data.status != 'Completed' || (request.resource.data.qrCompletedAt is timestamp && request.resource.data.qrExpiresAt is timestamp))
+        && request.resource.data.updatedAt is timestamp;
+
+      allow delete: if owner(uid);
+    }
+
+    function publicReceipt(uid, token) {
+      return get(/databases/$(database)/documents/publicReceiptStatus/$(uid)/receipts/$(token)).data;
+    }
+
+    // Public, non-sensitive marker used by the QR verifier to know that the
+    // customer has already submitted feedback. It contains no rating/comment.
+    match /receiptFeedbackStatus/{uid}/responses/{token} {
+      allow read: if true;
+      allow create: if publicReceipt(uid, token).status == 'Completed'
+        && request.resource.data.keys().hasOnly(['submittedAt'])
+        && request.resource.data.submittedAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // Customer feedback is public-create but tightly bound to an existing
+    // completed receipt. The response document is keyed by the receipt token,
+    // so one receipt can submit only one feedback response. Only the owner can
+    // read feedback in the retailer portal.
+    match /receiptFeedback/{uid}/responses/{token} {
+      allow create: if publicReceipt(uid, token).status == 'Completed'
+        && (!('qrExpiresAt' in publicReceipt(uid, token)) || request.time < publicReceipt(uid, token).qrExpiresAt)
+        && !exists(/databases/$(database)/documents/receiptFeedbackStatus/$(uid)/responses/$(token))
+        && request.resource.data.keys().hasOnly(['receiptNo','service','rating','comment','submittedAt'])
+        && request.resource.data.receiptNo == publicReceipt(uid, token).receiptNo
+        && request.resource.data['service'] == publicReceipt(uid, token)['service']
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 1000
+        && request.resource.data.submittedAt is timestamp;
+      allow read: if owner(uid);
+      allow update, delete: if false;
+    }
+
+    // Customer receipt-support messages. Public customers can submit multiple
+    // messages for a valid receipt; only the verified owner can read/update them.
+    match /receiptMessages/{uid}/messages/{messageId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          'receiptToken','receiptNo','service','message','status','createdAt','updatedAt'
+        ])
+        && publicReceipt(uid, request.resource.data.receiptToken).status != 'Expired'
+        && (publicReceipt(uid, request.resource.data.receiptToken).status != 'Completed' || !('qrExpiresAt' in publicReceipt(uid, request.resource.data.receiptToken)) || request.time < publicReceipt(uid, request.resource.data.receiptToken).qrExpiresAt)
+        && !exists(/databases/$(database)/documents/receiptFeedbackStatus/$(uid)/responses/$(request.resource.data.receiptToken))
+        && request.resource.data.receiptToken is string
+        && request.resource.data.receiptToken.size() > 0
+        && publicReceipt(uid, request.resource.data.receiptToken).receiptNo == request.resource.data.receiptNo
+        && request.resource.data['service'] == publicReceipt(uid, request.resource.data.receiptToken)['service']
+        && request.resource.data.receiptNo is string
+        && request.resource.data.receiptNo.size() > 0
+        && request.resource.data['service'] is string
+        && request.resource.data['service'].size() > 0
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 3
+        && request.resource.data.message.size() <= 1000
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+      allow read: if owner(uid);
+      allow update: if owner(uid)
+        && request.resource.data.keys().hasOnly([
+          'receiptToken','receiptNo','service','message','status','createdAt','updatedAt'
+        ])
+        && request.resource.data.receiptToken == resource.data.receiptToken
+        && request.resource.data.receiptNo == resource.data.receiptNo
+        && request.resource.data['service'] == resource.data['service']
+        && request.resource.data.message == resource.data.message
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.status in ['new','read']
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

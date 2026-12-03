@@ -1,0 +1,35 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getFirestore,
+  getDocs,
+  updateDoc,
+  onSnapshot,
+  query,
+  where,
+  runTransaction,
+  setDoc,
+  serverTimestamp,
+  writeBatch,
+} from 'firebase/firestore';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from 'firebase/app-check';
+
+export {
+  collection,
+  doc,
+  getDoc,
+  getFirestore,
+  getDocs,
+  updateDoc,
+  onSnapshot,
+  query,
+  where,
+  runTransaction,
+  setDoc,
+  serverTimestamp,
+  writeBatch,
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  getToken,
+};
